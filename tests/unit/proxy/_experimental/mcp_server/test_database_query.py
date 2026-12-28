@@ -23,7 +23,7 @@ from litellm.proxy._experimental.mcp_server.database_query import (
     DATABASE_QUERY_TOOL_NAME,
     DEFAULT_DATABASE_QUERY_LIMIT,
     MAX_DATABASE_QUERY_LIMIT,
-    database_query_tool_definition,
+    database_query_tool_definitions,
     handle_database_query,
     validate_database_query_sql,
 )
@@ -109,10 +109,15 @@ def test_oversized_query_is_rejected() -> None:
 
 
 def test_definition_exposes_sql_and_limit() -> None:
-    definition: Final = database_query_tool_definition()
+    (definition,) = database_query_tool_definitions(_admin())
     assert definition["name"] == DATABASE_QUERY_TOOL_NAME == "query_database"
     assert definition["inputSchema"]["required"] == ["sql"]
     assert definition["inputSchema"]["properties"]["limit"]["default"] == DEFAULT_DATABASE_QUERY_LIMIT
+
+
+def test_definition_is_listed_only_for_admins() -> None:
+    assert database_query_tool_definitions(_user()) == ()
+    assert database_query_tool_definitions(None) == ()
 
 
 def _fake_prisma(rows: list[Any], failure: Exception | None = None) -> tuple[MagicMock, MagicMock]:
@@ -314,3 +319,54 @@ class TestToolslisting:
         assert admin_names == {"mcp_tool_search", "mcp_tool_call", "agent_search", "skill_search", "query_database"}
         assert user_names == {"mcp_tool_search", "mcp_tool_call", "agent_search", "skill_search"}
         assert "query_database" not in {tool.name for tool in plain_listing.tools}
+
+
+def _rest_endpoint(path_suffix: str, method: str) -> Any:
+    from litellm.proxy._experimental.mcp_server.rest_endpoints import router
+
+    return next(
+        r.endpoint
+        for r in router.routes
+        if getattr(r, "path", "").endswith(path_suffix) and method in getattr(r, "methods", ())
+    )
+
+
+class TestRestEndpoints:
+    @pytest.mark.asyncio
+    async def test_rest_call_routes_query_database_to_its_handler(self) -> None:
+        admin: Final = _admin()
+        request: Final = MagicMock()
+        request.json = AsyncMock(
+            return_value={"name": DATABASE_QUERY_TOOL_NAME, "arguments": {"sql": "SELECT 1", "limit": "7"}}
+        )
+        request.headers = {}
+        with patch(  # test-quality-ok: REST routing is the subject; the handler is tested directly above
+            "litellm.proxy._experimental.mcp_server.database_query.handle_database_query",
+            new_callable=AsyncMock,
+            return_value="DB_RESULT",
+        ) as mock_handler:
+            result = await _rest_endpoint("/tools/call", "POST")(request=request, user_api_key_dict=admin)
+        assert result == "DB_RESULT"
+        kwargs: Final = mock_handler.await_args.kwargs
+        assert kwargs["sql"] == "SELECT 1"
+        assert kwargs["limit"] == 7
+        assert kwargs["user_api_key_dict"] is admin
+
+    @pytest.mark.asyncio
+    async def test_rest_listing_shows_query_database_only_to_admins(self) -> None:
+        list_tools: Final = _rest_endpoint("/tools/list", "GET")
+        request: Final = MagicMock()
+        request.headers = {}
+
+        async def names(auth: UserAPIKeyAuth) -> set[str]:
+            listing = await list_tools(
+                request=request, server_id=None, include_disabled_tools=False, user_api_key_dict=auth
+            )
+            return {tool["name"] for tool in listing["tools"]}
+
+        assert DATABASE_QUERY_TOOL_NAME in await names(
+            _admin(object_permission=_make_perm(mcp_tool_search_enabled=True))
+        )
+        assert DATABASE_QUERY_TOOL_NAME not in await names(
+            _user(object_permission=_make_perm(mcp_tool_search_enabled=True))
+        )

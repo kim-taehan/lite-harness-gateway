@@ -426,11 +426,7 @@ async def _dispatch_virtual_mcp_tool(
     the caller falls through to normal tool routing.
     """
     from litellm.llms.litellm_proxy.skills.skill_search import DEFAULT_SKILL_SEARCH_TOP_K
-    from litellm.proxy._experimental.mcp_server.database_query import (
-        DATABASE_QUERY_TOOL_NAME,
-        DEFAULT_DATABASE_QUERY_LIMIT,
-        handle_database_query,
-    )
+    from litellm.proxy._experimental.mcp_server.database_query import DATABASE_QUERY_TOOL_NAME, call_database_query_tool
     from litellm.proxy._experimental.mcp_server.tool_search import (
         AGENT_SEARCH_TOOL_NAME,
         DEFAULT_AGENT_SEARCH_TOP_K,
@@ -548,12 +544,7 @@ async def _dispatch_virtual_mcp_tool(
         return proxy_result
 
     if name == DATABASE_QUERY_TOOL_NAME:
-        db_args: Final = arguments or {}
-        return await handle_database_query(
-            sql=str(db_args.get("sql", "")),
-            limit=coerce_top_k(db_args.get("limit"), default=DEFAULT_DATABASE_QUERY_LIMIT),
-            user_api_key_dict=user_api_key_auth,
-        )
+        return await call_database_query_tool(arguments, user_api_key_auth)
 
     if name not in VIRTUAL_TOOL_NAMES:
         return None
@@ -3291,15 +3282,9 @@ async def _execute_handle_list_tools(
         ):
             if params.cursor is not None:
                 raise MCPError(code=INVALID_PARAMS, message="Invalid pagination cursor; start a fresh listing")
-            from litellm.proxy._experimental.mcp_server.database_query import database_query_tool_definition
-            from litellm.types.proxy.auth.user_api_key_auth import user_api_key_has_admin_view
+            from litellm.proxy._experimental.mcp_server.database_query import database_query_tool_definitions
 
-            admin_definition: Final = (
-                (database_query_tool_definition(),)
-                if user_api_key_auth is not None and user_api_key_has_admin_view(user_api_key_auth)
-                else ()
-            )
-            definitions: Final = get_virtual_tool_definitions() + admin_definition
+            definitions: Final = get_virtual_tool_definitions() + database_query_tool_definitions(user_api_key_auth)
             return ListToolsResult(tools=[Tool.model_validate(d) for d in definitions])
 
         from litellm.proxy._experimental.mcp_server.catalog import list_gateway_catalog

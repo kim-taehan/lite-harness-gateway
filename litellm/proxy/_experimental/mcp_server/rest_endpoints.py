@@ -339,8 +339,7 @@ if MCP_AVAILABLE:
         caller's ``except MCPUpstreamAuthError`` relay, the same as the direct call path."""
         from litellm.proxy._experimental.mcp_server.database_query import (
             DATABASE_QUERY_TOOL_NAME,
-            DEFAULT_DATABASE_QUERY_LIMIT,
-            handle_database_query,
+            call_database_query_tool,
         )
         from litellm.proxy._experimental.mcp_server.tool_search import (
             AGENT_SEARCH_TOOL_NAME,
@@ -357,12 +356,7 @@ if MCP_AVAILABLE:
         from litellm.proxy.proxy_server import general_settings, proxy_config, proxy_logging_obj
 
         if tool_name == DATABASE_QUERY_TOOL_NAME:
-            db_arguments: Final[dict[str, object]] = data.get("arguments") or {}
-            return await handle_database_query(
-                sql=str(db_arguments.get("sql", "")),
-                limit=coerce_top_k(db_arguments.get("limit"), default=DEFAULT_DATABASE_QUERY_LIMIT),
-                user_api_key_dict=user_api_key_dict,
-            )
+            return await call_database_query_tool(data.get("arguments"), user_api_key_dict)
         if not getattr(getattr(user_api_key_dict, "object_permission", None), "mcp_tool_search_enabled", False):
             raise HTTPException(
                 status_code=403,
@@ -1075,17 +1069,14 @@ if MCP_AVAILABLE:
                 )
             ):
                 from litellm.proxy._experimental.mcp_server.database_query import (
-                    database_query_tool_definition,
+                    database_query_tool_definitions,
                 )
                 from litellm.proxy._experimental.mcp_server.tool_search import (
                     get_virtual_tool_definitions,
                 )
 
-                admin_definition: Final = (
-                    (database_query_tool_definition(),) if user_api_key_has_admin_view(user_api_key_dict) else ()
-                )
                 return {
-                    "tools": get_virtual_tool_definitions() + admin_definition,
+                    "tools": get_virtual_tool_definitions() + database_query_tool_definitions(user_api_key_dict),
                     "error": None,
                     "message": "Successfully retrieved tools",
                 }

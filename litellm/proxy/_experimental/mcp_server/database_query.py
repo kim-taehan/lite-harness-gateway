@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Mapping
 from datetime import timedelta
 from typing import TYPE_CHECKING, Final, Protocol
 
@@ -13,7 +14,7 @@ if TYPE_CHECKING:
 
     from litellm.proxy._types import UserAPIKeyAuth
 
-from litellm.proxy._experimental.mcp_server.tool_search import VirtualToolDefinition
+from litellm.proxy._experimental.mcp_server.tool_search import VirtualToolDefinition, coerce_top_k
 
 DATABASE_QUERY_TOOL_NAME: Final[str] = "query_database"
 DEFAULT_DATABASE_QUERY_LIMIT: Final[int] = 100
@@ -257,8 +258,26 @@ _DATABASE_QUERY_DEFINITION: Final[VirtualToolDefinition] = {
 }
 
 
-def database_query_tool_definition() -> VirtualToolDefinition:
-    return _DATABASE_QUERY_DEFINITION
+def database_query_tool_definitions(
+    user_api_key_dict: UserAPIKeyAuth | None,
+) -> tuple[VirtualToolDefinition, ...]:
+    """The tool listings add ``query_database`` only for proxy admins, the same gate the call enforces."""
+    if user_api_key_dict is None or not user_api_key_has_admin_view(user_api_key_dict):
+        return ()
+    return (_DATABASE_QUERY_DEFINITION,)
+
+
+async def call_database_query_tool(
+    arguments: Mapping[str, object] | None,
+    user_api_key_dict: UserAPIKeyAuth | None,
+) -> CallToolResult:
+    """A ``query_database`` call as the MCP and REST tool endpoints receive it."""
+    args: Final = arguments or {}
+    return await handle_database_query(
+        sql=str(args.get("sql", "")),
+        limit=coerce_top_k(args.get("limit"), default=DEFAULT_DATABASE_QUERY_LIMIT),
+        user_api_key_dict=user_api_key_dict,
+    )
 
 
 async def handle_database_query(
